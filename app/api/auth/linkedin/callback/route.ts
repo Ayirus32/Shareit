@@ -1,10 +1,15 @@
 import { NextResponse } from 'next/server';
-import { cookieBaseOptions, getLinkedInRedirectUri, isLinkedInConfigured, linkedinAccessTokenCookie, linkedinProfileCookie, linkedinStateCookie } from '../../../../../lib/linkedin-oauth';
+import { cookieBaseOptions, getAppUrl, getLinkedInRedirectUri, isLinkedInConfigured, linkedinAccessTokenCookie, linkedinProfileCookie, linkedinStateCookie } from '../../../../../lib/linkedin-oauth';
 
 export const runtime = 'nodejs';
 
 async function loadLinkedInProfile(accessToken: string) {
-  const [profileResponse, emailResponse] = await Promise.all([
+  const [userInfoResponse, profileResponse, emailResponse] = await Promise.all([
+    fetch('https://api.linkedin.com/v2/userinfo', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`
+      }
+    }),
     fetch('https://api.linkedin.com/v2/me', {
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -19,21 +24,34 @@ async function loadLinkedInProfile(accessToken: string) {
     })
   ]);
 
+  const userInfo = userInfoResponse.ok
+    ? ((await userInfoResponse.json()) as {
+        sub?: string;
+        name?: string;
+        given_name?: string;
+        family_name?: string;
+        email?: string;
+      })
+    : {};
   const profile = profileResponse.ok ? ((await profileResponse.json()) as { id?: string; localizedFirstName?: string; localizedLastName?: string }) : {};
   const emailPayload = emailResponse.ok ? ((await emailResponse.json()) as { elements?: Array<{ 'handle~'?: { emailAddress?: string } }> }) : {};
-  const email = emailPayload.elements?.[0]?.['handle~']?.emailAddress;
-  const name = [profile.localizedFirstName, profile.localizedLastName].filter(Boolean).join(' ').trim() || 'LinkedIn user';
+  const email = userInfo.email ?? emailPayload.elements?.[0]?.['handle~']?.emailAddress;
+  const userInfoName = userInfo.name ?? [userInfo.given_name, userInfo.family_name].filter(Boolean).join(' ').trim();
+  const profileName = [profile.localizedFirstName, profile.localizedLastName].filter(Boolean).join(' ').trim();
+  const name = userInfoName || profileName || 'LinkedIn user';
 
   return {
-    linkedInId: profile.id,
+    linkedInId: userInfo.sub ?? profile.id,
     name,
     email
   };
 }
 
 export async function GET(request: Request) {
+  const appUrl = getAppUrl();
+
   if (!isLinkedInConfigured()) {
-    return NextResponse.redirect(new URL('/', request.url));
+    return NextResponse.redirect(new URL('/', appUrl));
   }
 
   const url = new URL(request.url);
@@ -42,16 +60,16 @@ export async function GET(request: Request) {
   const error = url.searchParams.get('error');
 
   if (error) {
-    return NextResponse.redirect(new URL(`/?oauthError=${encodeURIComponent(error)}`, request.url));
+    return NextResponse.redirect(new URL(`/?oauthError=${encodeURIComponent(error)}`, appUrl));
   }
 
   if (!code || !state) {
-    return NextResponse.redirect(new URL('/?oauthError=missing_code', request.url));
+    return NextResponse.redirect(new URL('/?oauthError=missing_code', appUrl));
   }
 
   const expectedState = request.headers.get('cookie')?.match(new RegExp(`${linkedinStateCookie}=([^;]+)`))?.[1];
   if (!expectedState || expectedState !== state) {
-    return NextResponse.redirect(new URL('/?oauthError=state_mismatch', request.url));
+    return NextResponse.redirect(new URL('/?oauthError=state_mismatch', appUrl));
   }
 
   const tokenResponse = await fetch('https://www.linkedin.com/oauth/v2/accessToken', {
@@ -69,16 +87,16 @@ export async function GET(request: Request) {
   });
 
   if (!tokenResponse.ok) {
-    return NextResponse.redirect(new URL('/?oauthError=token_exchange_failed', request.url));
+    return NextResponse.redirect(new URL('/?oauthError=token_exchange_failed', appUrl));
   }
 
   const tokenPayload = (await tokenResponse.json()) as { access_token?: string };
   if (!tokenPayload.access_token) {
-    return NextResponse.redirect(new URL('/?oauthError=missing_access_token', request.url));
+    return NextResponse.redirect(new URL('/?oauthError=missing_access_token', appUrl));
   }
 
   const profile = await loadLinkedInProfile(tokenPayload.access_token);
-  const response = NextResponse.redirect(new URL('/', request.url));
+  const response = NextResponse.redirect(new URL('/', appUrl));
 
   response.cookies.set(linkedinAccessTokenCookie, tokenPayload.access_token, {
     ...cookieBaseOptions(),

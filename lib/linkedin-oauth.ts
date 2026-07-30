@@ -17,11 +17,11 @@ export function isLinkedInConfigured() {
 }
 
 export function getAppUrl() {
-  return process.env.APP_URL ?? 'http://localhost:3000';
+  return (process.env.APP_URL ?? 'https://skimmed-fool-crepe.ngrok-free.dev').replace(/\/+$/, '');
 }
 
 export function getLinkedInRedirectUri() {
-  return `${getAppUrl()}/api/auth/linkedin/callback`;
+  return `${getAppUrl()}/api/auth/callback/linkedin`;
 }
 
 export function createLinkedInState() {
@@ -30,11 +30,12 @@ export function createLinkedInState() {
 
 export function buildLinkedInAuthorizationUrl(state: string) {
   const url = new URL('https://www.linkedin.com/oauth/v2/authorization');
+  const scopes = process.env.LINKEDIN_SCOPES?.trim() || 'openid profile email';
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', process.env.LINKEDIN_CLIENT_ID ?? '');
   url.searchParams.set('redirect_uri', getLinkedInRedirectUri());
   url.searchParams.set('state', state);
-  url.searchParams.set('scope', 'r_liteprofile r_emailaddress w_member_social');
+  url.searchParams.set('scope', scopes);
   return url;
 }
 
